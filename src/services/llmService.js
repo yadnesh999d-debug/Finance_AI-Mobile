@@ -63,7 +63,41 @@ class LLMService {
         const msg = userMessage.toLowerCase();
         const data = context.parsed || {};
 
-        // Spending summary
+        // 1. Merchant Analysis
+        if (msg.includes('merchant') || msg.includes('who') || msg.includes('pay') || msg.includes('shop')) {
+            if (data.topMerchants?.length) {
+                let response = `**Top Merchants (Highest Spending)**\n\nYou've spent the most with these merchants:`;
+                data.topMerchants.slice(0, 5).forEach((m, i) => {
+                    response += `\n${i + 1}. **${m.merchant}**: ${formatCurrency(m.total)} (${m.count} visits)`;
+                });
+                return response;
+            }
+            return "I don't have enough data on your merchants yet. Try uploading more statements!";
+        }
+
+        // 2. Forecasting
+        if (msg.includes('forecast') || msg.includes('future') || msg.includes('next month') || msg.includes('predict')) {
+            const forecast = data.forecast || {};
+            if (forecast.nextMonthExpense) {
+                return `**Spending Forecast**\n\nBased on your history, I predict you will spend approximately **${formatCurrency(forecast.nextMonthExpense)}** next month.\n\nConfidence: ${forecast.confidence || 'Medium'}\nInsight: ${forecast.trend === 'up' ? '📈 Your spending is trending upwards.' : '📉 Your spending is trending downwards or stable.'}`;
+            }
+            return "I need at least 2-3 months of data to generate an accurate forecast for you.";
+        }
+
+        // 3. Trends (Spending up or down?)
+        if (msg.includes('trend') || msg.includes('up') || msg.includes('down') || msg.includes('compare')) {
+            const monthly = data.monthlyTotals || [];
+            if (monthly.length >= 2) {
+                const current = monthly[0].expense || 0;
+                const last = monthly[1].expense || 0;
+                const diff = current - last;
+                const pct = last > 0 ? ((diff / last) * 100).toFixed(0) : 0;
+                const direction = diff > 0 ? 'up 📈' : 'down 📉';
+                return `**Monthly Trend Analysis**\n\nThis Month: ${formatCurrency(current)}\nLast Month: ${formatCurrency(last)}\n\nYour spending is **${direction}** by ${Math.abs(pct)}% compared to last month.`;
+            }
+        }
+
+        // Spending summary (Original logic)
         if (msg.includes('spend') || msg.includes('expense') || msg.includes('how much')) {
             const total = data.totalExpense || 0;
             const avg = data.avgExpense || 0;
@@ -78,15 +112,15 @@ class LLMService {
             return response;
         }
 
-        // Income
+        // Income (Original logic)
         if (msg.includes('income') || msg.includes('earn') || msg.includes('salary')) {
             const income = data.totalIncome || 0;
             const savings = (data.totalIncome || 0) - (data.totalExpense || 0);
             const rate = data.totalIncome > 0 ? ((savings / data.totalIncome) * 100).toFixed(1) : 0;
-            return `**Income Summary**\n\nTotal Income: ${formatCurrency(income)}\nTotal Expenses: ${formatCurrency(data.totalExpense || 0)}\nNet Savings: ${formatCurrency(savings)}\nSavings Rate: ${rate}%`;
+            return `**Income Summary**\n\nTotal Income: ${formatCurrency(income)}\nNet Savings: ${formatCurrency(savings)}\nSavings Rate: ${rate}%`;
         }
 
-        // Savings
+        // Savings (Original logic)
         if (msg.includes('save') || msg.includes('saving')) {
             const savings = (data.totalIncome || 0) - (data.totalExpense || 0);
             const rate = data.totalIncome > 0 ? ((savings / data.totalIncome) * 100) : 0;
@@ -97,8 +131,8 @@ class LLMService {
             return `**Savings Analysis**\n\nNet Savings: ${formatCurrency(savings)}\nSavings Rate: ${rate.toFixed(1)}%${advice}`;
         }
 
-        // Category specific
-        if (msg.includes('food') || msg.includes('grocery') || msg.includes('shopping') || msg.includes('travel')) {
+        // Category specific (Original logic)
+        if (msg.includes('food') || msg.includes('grocery') || msg.includes('shopping') || msg.includes('travel') || msg.includes('entertainment') || msg.includes('health') || msg.includes('bills')) {
             const category = data.topCategories?.find(c =>
                 msg.includes(c.category.toLowerCase())
             );
@@ -108,19 +142,19 @@ class LLMService {
             }
         }
 
-        // Health score
+        // Health score (Original logic)
         if (msg.includes('health') || msg.includes('score') || msg.includes('status')) {
             const score = data.healthScore || {};
             return `**Financial Health Score: ${score.score || 0}/100** (${score.label || 'N/A'})\n\n${Object.values(score.breakdown || {}).join('\n')}`;
         }
 
-        // Tips
+        // Tips (Original logic)
         if (msg.includes('tip') || msg.includes('advice') || msg.includes('suggest') || msg.includes('help')) {
             return this._generateTips(data);
         }
 
         // Default
-        return `I can help you analyze your finances! Try asking:\n\n• "How much did I spend this month?"\n• "What's my savings rate?"\n• "Show me my food spending"\n• "What's my financial health score?"\n• "Give me savings tips"`;
+        return `I can help you analyze your finances! Try asking:\n\n• "What's my spending forecast?"\n• "Who are my top merchants?"\n• "Is my spending up or down?"\n• "How much did I spend on Food?"\n• "What's my savings rate?"`;
     }
 
     _generateTips(data) {
@@ -134,8 +168,8 @@ class LLMService {
             if (pct > 30) tips.push(`• ${top.category} is ${pct}% of spending — look for alternatives or set a budget.`);
         }
         tips.push('• Track subscriptions — many people forget recurring charges.');
-        tips.push('• Use the 50/30/20 rule: 50% needs, 30% wants, 20% savings.');
-        tips.push('• Build an emergency fund covering 6 months of expenses.');
+        tips.push('• Build an emergency fund covering 6 months of basic expenses.');
+        tips.push('• Use the 50/30/20 rule: 50% for needs, 30% for wants, 20% for savings.');
 
         return tips.join('\n');
     }
@@ -146,14 +180,17 @@ class LLMService {
             const categories = await storageAgent.getCategoryBreakdown();
             const healthScore = await analyticsAgent.computeHealthScore();
             const monthly = await storageAgent.getMonthlyTotals(6);
+            const merchants = await storageAgent.getTopMerchants(10);
+            const forecast = await analyticsAgent.generateForecast();
 
             const parsed = {
                 totalIncome: summary.totalIncome, totalExpense: summary.totalExpense,
                 transactionCount: summary.transactionCount, avgExpense: summary.avgExpense,
                 topCategories: categories, healthScore, monthlyTotals: monthly,
+                topMerchants: merchants, forecast
             };
 
-            const text = `Income: ${formatCurrency(summary.totalIncome)} | Expenses: ${formatCurrency(summary.totalExpense)} | Transactions: ${summary.transactionCount}\nTop categories: ${categories.slice(0, 5).map(c => `${c.category}(${formatCurrency(c.total)})`).join(', ')}\nHealth Score: ${healthScore.score}/100 (${healthScore.label})`;
+            const text = `Income: ${formatCurrency(summary.totalIncome)} | Expenses: ${formatCurrency(summary.totalExpense)} | Transactions: ${summary.transactionCount}\nTop categories: ${categories.slice(0, 5).map(c => `${c.category}(${formatCurrency(c.total)})`).join(', ')}\nTop Merchants: ${merchants.slice(0, 3).map(m => m.merchant).join(', ')}\nForecast Next Month: ${formatCurrency(forecast.nextMonthExpense)}`;
 
             return { text, parsed };
         } catch (e) {
