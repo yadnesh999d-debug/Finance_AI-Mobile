@@ -27,9 +27,7 @@
         "READ_SMS"
       ]
     },
-    "plugins": [
-      "./src/plugins/withJCenter"
-    ],
+    "plugins": [],
     "web": {
       "favicon": "./assets/favicon.png"
     },
