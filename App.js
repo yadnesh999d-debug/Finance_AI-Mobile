@@ -6,6 +6,7 @@ import AppNavigator from './src/navigation/AppNavigator';
 
 import database from './src/services/database';
 import securityAgent from './src/agents/securityAgent';
+import storageAgent from './src/agents/storageAgent';
 
 export default function App() {
   const [isReady, setIsReady] = useState(false);
@@ -19,7 +20,7 @@ export default function App() {
         await database.initDatabase();
 
         // Check if biometric is needed
-        const bioEnabled = 'false'; // Will read from DB
+        const bioEnabled = await storageAgent.getSetting('biometricLockEnabled');
 
         if (bioEnabled === 'true') {
           const auth = await securityAgent.authenticate();

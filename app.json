@@ -21,8 +21,15 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.luffy909.financeaimobile"
+      "package": "com.luffy909.financeaimobile",
+      "permissions": [
+        "RECEIVE_SMS",
+        "READ_SMS"
+      ]
     },
+    "plugins": [
+      "./src/plugins/withJCenter"
+    ],
     "web": {
       "favicon": "./assets/favicon.png"
     },

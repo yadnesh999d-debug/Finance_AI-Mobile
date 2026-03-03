@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Dimensions, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { PieChart, BarChart } from 'react-native-chart-kit';
 
@@ -9,6 +9,7 @@ import { formatCurrency, formatCompactCurrency } from '../utils/formatters';
 
 import storageAgent from '../agents/storageAgent';
 import analyticsAgent from '../agents/analyticsAgent';
+import smsAgent from '../agents/smsAgent';
 
 import MetricCard from '../components/MetricCard';
 import FilterChips from '../components/FilterChips';
@@ -18,6 +19,7 @@ const screenWidth = Dimensions.get('window').width;
 
 export default function DashboardScreen({ navigation }) {
     const [refreshing, setRefreshing] = useState(false);
+    const [syncing, setSyncing] = useState(false);
     const [period, setPeriod] = useState('this_month');
     const [sourceFilter, setSourceFilter] = useState('all');
 
@@ -37,7 +39,7 @@ export default function DashboardScreen({ navigation }) {
             setSummary({
                 totalIncome: sum.totalIncome,
                 totalExpense: sum.totalExpense,
-                balance: sum.totalIncome - sum.totalExpense
+                balance: (sum.totalIncome || 0) - (sum.totalExpense || 0)
             });
 
             // 2. Load Health Score
@@ -50,7 +52,7 @@ export default function DashboardScreen({ navigation }) {
 
             // 4. Load Monthly Trends for Bar Chart
             const months = await storageAgent.getMonthlyTotals(6);
-            setMonthly(months.reverse());
+            setMonthly([...months].reverse());
 
             // 5. Load Recent Txns
             const recent = await storageAgent.getTransactions({ limit: 5 });
@@ -71,6 +73,34 @@ export default function DashboardScreen({ navigation }) {
         setRefreshing(true);
         await loadData();
         setRefreshing(false);
+    };
+
+    const handleSmsSync = async () => {
+        try {
+            setSyncing(true);
+            const granted = await smsAgent.requestPermission();
+            if (!granted) {
+                Alert.alert('Permission Denied', 'FinanceAI needs SMS permission to read bank messages.');
+                return;
+            }
+
+            const lastSync = await storageAgent.getSetting('lastSmsSync');
+            const newTxns = await smsAgent.readBankSMS(lastSync);
+
+            if (newTxns.length > 0) {
+                const result = await storageAgent.addTransactions(newTxns);
+                await storageAgent.setSetting('lastSmsSync', new Date().toISOString());
+                Alert.alert('Sync Complete', `Found and secured ${result.inserted} new transactions.`);
+                await loadData();
+            } else {
+                Alert.alert('Sync Complete', 'No new bank transactions found in your SMS.');
+            }
+        } catch (error) {
+            console.warn('[Dashboard] Sync error:', error);
+            Alert.alert('Sync Failed', 'Could not read SMS. Please ensure permissions are granted.');
+        } finally {
+            setSyncing(false);
+        }
     };
 
     // Helper to get actual date ranges from period keys
@@ -144,8 +174,23 @@ export default function DashboardScreen({ navigation }) {
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
         >
             <View style={styles.header}>
-                <Text style={styles.greeting}>FinanceAI</Text>
-                <Text style={styles.subtitle}>Your Private Assistant</Text>
+                <View style={styles.headerTop}>
+                    <View>
+                        <Text style={styles.greeting}>FinanceAI</Text>
+                        <Text style={styles.subtitle}>Your Private Assistant</Text>
+                    </View>
+                    <TouchableOpacity
+                        style={styles.syncButton}
+                        onPress={handleSmsSync}
+                        disabled={syncing}
+                    >
+                        {syncing ? (
+                            <ActivityIndicator size="small" color="#FFF" />
+                        ) : (
+                            <Text style={styles.syncButtonText}>Sync SMS</Text>
+                        )}
+                    </TouchableOpacity>
+                </View>
             </View>
 
             <View style={{ marginBottom: Spacing.md }}>
@@ -256,6 +301,24 @@ const styles = StyleSheet.create({
         paddingHorizontal: Spacing.lg,
         paddingTop: Spacing.xl,
         paddingBottom: Spacing.md,
+    },
+    headerTop: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    syncButton: {
+        backgroundColor: Colors.primary + '30',
+        paddingHorizontal: Spacing.md,
+        paddingVertical: Spacing.xs,
+        borderRadius: BorderRadius.round,
+        borderWidth: 1,
+        borderColor: Colors.primary + '50',
+    },
+    syncButtonText: {
+        color: Colors.primaryLight,
+        fontSize: FontSize.sm,
+        fontWeight: FontWeight.bold,
     },
     greeting: {
         fontSize: FontSize.xxxl,

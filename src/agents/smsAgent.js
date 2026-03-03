@@ -48,26 +48,38 @@ class SMSAgent {
         if (!this.isAvailable()) return [];
 
         try {
-            // Check if our custom SMS native module exists
-            const SMSReader = NativeModules.SMSReaderModule;
+            // Dynamic import since this only works on Android
+            // This will work now because we fixed jcenter in the build
+            const SmsAndroid = require('react-native-get-sms-android').default;
 
-            if (!SMSReader) {
-                console.warn('[SMSAgent] Native SMS module not available. SMS sync will be available in a future update.');
-                return [];
-            }
+            return new Promise((resolve, reject) => {
+                const filter = {
+                    box: 'inbox',
+                    minDate: since ? new Date(since).getTime() : Date.now() - (90 * 24 * 60 * 60 * 1000), // Last 90 days
+                    maxDate: Date.now(),
+                };
 
-            const minDate = since
-                ? new Date(since).getTime()
-                : Date.now() - (90 * 24 * 60 * 60 * 1000); // Last 90 days
-
-            const rawMessages = await SMSReader.getMessages(minDate, Date.now());
-            const messages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
-
-            const bankMessages = this._filterBankMessages(messages);
-            const transactions = this._extractTransactions(bankMessages);
-            return transactions;
+                SmsAndroid.list(
+                    JSON.stringify(filter),
+                    (fail) => {
+                        console.warn('[SMSAgent] Failed to read SMS:', fail);
+                        resolve([]);
+                    },
+                    (count, smsList) => {
+                        try {
+                            const messages = JSON.parse(smsList);
+                            const bankMessages = this._filterBankMessages(messages);
+                            const transactions = this._extractTransactions(bankMessages);
+                            resolve(transactions);
+                        } catch (e) {
+                            console.warn('[SMSAgent] Parse error:', e);
+                            resolve([]);
+                        }
+                    }
+                );
+            });
         } catch (error) {
-            console.warn('[SMSAgent] SMS read error:', error.message);
+            console.warn('[SMSAgent] SMS module fail:', error.message);
             return [];
         }
     }
