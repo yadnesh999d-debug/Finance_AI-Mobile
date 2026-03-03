@@ -17,16 +17,16 @@ const withJCenter = (config) => {
 };
 
 function addJCenterToBuildGradle(buildGradle) {
-    // Check if jcenter() is already there
-    if (buildGradle.includes('jcenter()')) {
+    // Check if JCenter URL is already there
+    if (buildGradle.includes('https://jcenter.bintray.com')) {
         return buildGradle;
     }
 
-    // Add jcenter() to both buildscript and allprojects blocks
+    // Add JCenter via Maven URL to both buildscript and allprojects blocks
     return buildGradle.replace(
         /repositories\s*{/g,
         `repositories {
-        jcenter() // Added by FinanceAI Config Plugin`
+        maven { url "https://jcenter.bintray.com" } // Added by FinanceAI Config Plugin`
     );
 }
 
