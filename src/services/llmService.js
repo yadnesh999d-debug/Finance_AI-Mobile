@@ -1,0 +1,165 @@
+// FinanceAI — On-Device LLM Service
+// When a GGUF model is available, uses llama.rn for fully private, offline AI chat
+// Otherwise provides intelligent rule-based financial analysis
+
+import storageAgent from '../agents/storageAgent';
+import analyticsAgent from '../agents/analyticsAgent';
+import { formatCurrency } from '../utils/formatters';
+
+class LLMService {
+    constructor() {
+        this._context = null;
+        this._isLoading = false;
+        this._isReady = false;
+    }
+
+    async initialize(modelPath) {
+        if (this._isLoading || this._isReady) return;
+        this._isLoading = true;
+        try {
+            // Dynamic require — only works if llama.rn is installed
+            const llamaModule = require('llama.rn');
+            if (llamaModule && llamaModule.initLlama) {
+                this._context = await llamaModule.initLlama({
+                    model: modelPath, n_ctx: 2048, n_batch: 512, n_threads: 4,
+                    use_mlock: true, use_mmap: true,
+                });
+                this._isReady = true;
+                console.log('[LLMService] On-device model loaded');
+            }
+        } catch (e) {
+            console.log('[LLMService] llama.rn not installed, using rule-based engine');
+            this._isReady = false;
+        } finally {
+            this._isLoading = false;
+        }
+    }
+
+    get isReady() { return this._isReady; }
+    get isLoading() { return this._isLoading; }
+
+    async chat(userMessage) {
+        const context = await this._buildFinancialContext();
+        if (this._isReady && this._context) {
+            return await this._chatWithLLM(userMessage, context);
+        }
+        return this._chatRuleBased(userMessage, context);
+    }
+
+    async _chatWithLLM(userMessage, context) {
+        const systemPrompt = `You are FinanceAI, a private financial assistant running on-device. Be concise, use actual numbers with the rupee symbol.\n\nUser financial data:\n${context.text}`;
+        try {
+            const result = await this._context.completion({
+                prompt: `[INST] ${systemPrompt}\n\nUser: ${userMessage} [/INST]`,
+                n_predict: 512, temperature: 0.7, top_p: 0.9, stop: ['</s>', '[INST]'],
+            });
+            return result.text?.trim() || 'I could not generate a response. Please try again.';
+        } catch (e) {
+            return this._chatRuleBased(userMessage, context);
+        }
+    }
+
+    _chatRuleBased(userMessage, context) {
+        const msg = userMessage.toLowerCase();
+        const data = context.parsed || {};
+
+        // Spending summary
+        if (msg.includes('spend') || msg.includes('expense') || msg.includes('how much')) {
+            const total = data.totalExpense || 0;
+            const avg = data.avgExpense || 0;
+            const count = data.transactionCount || 0;
+            let response = `**Spending Summary**\n\nTotal Spending: ${formatCurrency(total)}\nTransactions: ${count}\nAverage per Transaction: ${formatCurrency(avg)}`;
+            if (data.topCategories?.length) {
+                response += '\n\n**Top Categories:**';
+                data.topCategories.slice(0, 5).forEach((c, i) => {
+                    response += `\n${i + 1}. ${c.category}: ${formatCurrency(c.total)} (${c.count} txns)`;
+                });
+            }
+            return response;
+        }
+
+        // Income
+        if (msg.includes('income') || msg.includes('earn') || msg.includes('salary')) {
+            const income = data.totalIncome || 0;
+            const savings = (data.totalIncome || 0) - (data.totalExpense || 0);
+            const rate = data.totalIncome > 0 ? ((savings / data.totalIncome) * 100).toFixed(1) : 0;
+            return `**Income Summary**\n\nTotal Income: ${formatCurrency(income)}\nTotal Expenses: ${formatCurrency(data.totalExpense || 0)}\nNet Savings: ${formatCurrency(savings)}\nSavings Rate: ${rate}%`;
+        }
+
+        // Savings
+        if (msg.includes('save') || msg.includes('saving')) {
+            const savings = (data.totalIncome || 0) - (data.totalExpense || 0);
+            const rate = data.totalIncome > 0 ? ((savings / data.totalIncome) * 100) : 0;
+            let advice = '';
+            if (rate < 10) advice = '\n\n💡 **Tip:** Your savings rate is below 10%. Consider reviewing your top spending categories for potential cuts.';
+            else if (rate < 20) advice = '\n\n💡 **Tip:** You\'re saving okay, but aim for 20%+ to build a stronger safety net.';
+            else advice = '\n\n🎉 **Great job!** Your savings rate is healthy. Consider investing the surplus.';
+            return `**Savings Analysis**\n\nNet Savings: ${formatCurrency(savings)}\nSavings Rate: ${rate.toFixed(1)}%${advice}`;
+        }
+
+        // Category specific
+        if (msg.includes('food') || msg.includes('grocery') || msg.includes('shopping') || msg.includes('travel')) {
+            const category = data.topCategories?.find(c =>
+                msg.includes(c.category.toLowerCase())
+            );
+            if (category) {
+                const pct = data.totalExpense > 0 ? ((category.total / data.totalExpense) * 100).toFixed(1) : 0;
+                return `**${category.category} Spending**\n\nTotal: ${formatCurrency(category.total)}\nTransactions: ${category.count}\n% of Total Spending: ${pct}%`;
+            }
+        }
+
+        // Health score
+        if (msg.includes('health') || msg.includes('score') || msg.includes('status')) {
+            const score = data.healthScore || {};
+            return `**Financial Health Score: ${score.score || 0}/100** (${score.label || 'N/A'})\n\n${Object.values(score.breakdown || {}).join('\n')}`;
+        }
+
+        // Tips
+        if (msg.includes('tip') || msg.includes('advice') || msg.includes('suggest') || msg.includes('help')) {
+            return this._generateTips(data);
+        }
+
+        // Default
+        return `I can help you analyze your finances! Try asking:\n\n• "How much did I spend this month?"\n• "What's my savings rate?"\n• "Show me my food spending"\n• "What's my financial health score?"\n• "Give me savings tips"`;
+    }
+
+    _generateTips(data) {
+        const tips = ['**💡 Personalized Financial Tips**\n'];
+        const rate = data.totalIncome > 0 ? ((data.totalIncome - data.totalExpense) / data.totalIncome * 100) : 0;
+
+        if (rate < 20) tips.push('• Aim to save at least 20% of your income — automate a monthly SIP.');
+        if (data.topCategories?.[0]) {
+            const top = data.topCategories[0];
+            const pct = data.totalExpense > 0 ? (top.total / data.totalExpense * 100).toFixed(0) : 0;
+            if (pct > 30) tips.push(`• ${top.category} is ${pct}% of spending — look for alternatives or set a budget.`);
+        }
+        tips.push('• Track subscriptions — many people forget recurring charges.');
+        tips.push('• Use the 50/30/20 rule: 50% needs, 30% wants, 20% savings.');
+        tips.push('• Build an emergency fund covering 6 months of expenses.');
+
+        return tips.join('\n');
+    }
+
+    async _buildFinancialContext() {
+        try {
+            const summary = await storageAgent.getSpendingSummary();
+            const categories = await storageAgent.getCategoryBreakdown();
+            const healthScore = await analyticsAgent.computeHealthScore();
+            const monthly = await storageAgent.getMonthlyTotals(6);
+
+            const parsed = {
+                totalIncome: summary.totalIncome, totalExpense: summary.totalExpense,
+                transactionCount: summary.transactionCount, avgExpense: summary.avgExpense,
+                topCategories: categories, healthScore, monthlyTotals: monthly,
+            };
+
+            const text = `Income: ${formatCurrency(summary.totalIncome)} | Expenses: ${formatCurrency(summary.totalExpense)} | Transactions: ${summary.transactionCount}\nTop categories: ${categories.slice(0, 5).map(c => `${c.category}(${formatCurrency(c.total)})`).join(', ')}\nHealth Score: ${healthScore.score}/100 (${healthScore.label})`;
+
+            return { text, parsed };
+        } catch (e) {
+            return { text: 'No financial data available yet.', parsed: {} };
+        }
+    }
+}
+
+export default new LLMService();
