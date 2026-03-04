@@ -48,9 +48,13 @@ class SMSAgent {
         if (!this.isAvailable()) return [];
 
         try {
-            // Dynamic import since this only works on Android
-            // This will work now because we fixed jcenter in the build
-            const SmsAndroid = require('react-native-get-sms-android').default;
+            // Fix: Most RN libraries don't have a .default when require'd
+            const SmsLib = require('react-native-get-sms-android');
+            const SmsAndroid = SmsLib.default || SmsLib;
+
+            if (!SmsAndroid || typeof SmsAndroid.list !== 'function') {
+                throw new Error('Native SMS module not properly linked or initialized.');
+            }
 
             return new Promise((resolve, reject) => {
                 const filter = {
@@ -63,7 +67,7 @@ class SMSAgent {
                     JSON.stringify(filter),
                     (fail) => {
                         console.warn('[SMSAgent] Failed to read SMS:', fail);
-                        resolve([]);
+                        reject(new Error(fail));
                     },
                     (count, smsList) => {
                         try {
@@ -73,14 +77,14 @@ class SMSAgent {
                             resolve(transactions);
                         } catch (e) {
                             console.warn('[SMSAgent] Parse error:', e);
-                            resolve([]);
+                            reject(e);
                         }
                     }
                 );
             });
         } catch (error) {
-            console.warn('[SMSAgent] SMS module fail:', error.message);
-            return [];
+            console.warn('[SMSAgent] Sync logic fail:', error.message);
+            throw error; // Let the screen handle the specific error
         }
     }
 
