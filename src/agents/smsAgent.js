@@ -63,28 +63,33 @@ class SMSAgent {
                     maxDate: Date.now(),
                 };
 
+                console.log('[SMSAgent] Requesting SMS list with filter:', filter);
                 SmsAndroid.list(
                     JSON.stringify(filter),
                     (fail) => {
-                        console.warn('[SMSAgent] Failed to read SMS:', fail);
-                        reject(new Error(fail));
+                        console.warn('[SMSAgent] Native Failure:', fail);
+                        // If fail is an object, stringify it
+                        const errorMsg = typeof fail === 'object' ? JSON.stringify(fail) : String(fail);
+                        reject(new Error(`Native Error: ${errorMsg}`));
                     },
                     (count, smsList) => {
+                        console.log(`[SMSAgent] Successfully read ${count} raw messages.`);
                         try {
-                            const messages = JSON.parse(smsList);
+                            const messages = typeof smsList === 'string' ? JSON.parse(smsList) : smsList;
                             const bankMessages = this._filterBankMessages(messages);
+                            console.log(`[SMSAgent] Filtered to ${bankMessages.length} bank messages.`);
                             const transactions = this._extractTransactions(bankMessages);
                             resolve(transactions);
                         } catch (e) {
-                            console.warn('[SMSAgent] Parse error:', e);
-                            reject(e);
+                            console.warn('[SMSAgent] Post-read processing error:', e);
+                            reject(new Error(`Processing Error: ${e.message}`));
                         }
                     }
                 );
             });
         } catch (error) {
-            console.warn('[SMSAgent] Sync logic fail:', error.message);
-            throw error; // Let the screen handle the specific error
+            console.warn('[SMSAgent] readBankSMS caught:', error);
+            throw error;
         }
     }
 
@@ -96,9 +101,8 @@ class SMSAgent {
             const sender = msg.address || '';
             const body = msg.body || '';
 
-            // Check if sender is a bank
-            const isBankSender = SMS_BANK_SENDERS.some(pattern => pattern.test(sender));
-            if (!isBankSender) return false;
+            // Exclude personal 10-13 digit phone numbers (+919876543210 etc)
+            if (/^\+?\d{10,13}$/.test(sender)) return false;
 
             // Check if it's an OTP/promo message
             const isIgnored = SMS_IGNORE_PATTERNS.some(pattern => pattern.test(body));
@@ -154,8 +158,15 @@ class SMSAgent {
         const merchantMatch = body.match(/(?:at|to|from|for)\s+([^.]+?)(?:\s+on|\s+ref|\s+upi|\.\s)/i);
         const merchant = merchantMatch ? merchantMatch[1].trim() : null;
 
-        // Detect account type
-        const accountType = accountDetectionAgent.detectFromSMS(sender, body);
+        // Detect account type and attempt to find bank name in body if sender is masked
+        let detectedSender = sender;
+        if (!detectedSender || detectedSender.length < 3) {
+            const bankMatch = body.match(/(HDFC|SBI|ICICI|KOTAK|AXIS|PNB|BOB|PAYTM|PHONPE|AMEX|CITI|RBL|IDFC|YESBANK)/i);
+            if (bankMatch) detectedSender = bankMatch[0].toUpperCase();
+            else detectedSender = 'UnknownBank';
+        }
+
+        const accountType = accountDetectionAgent.detectFromSMS(detectedSender, body);
 
         // Generate fingerprint
         const dateStr = date.toISOString().split('T')[0];
@@ -175,7 +186,7 @@ class SMSAgent {
             category: 'Other',
             account_type: accountType,
             source: 'sms',
-            source_file: `SMS:${sender}`,
+            source_file: `SMS:${detectedSender}`,
             fingerprint,
             merchant,
         };

@@ -66,25 +66,24 @@ export const DEFAULT_SETTINGS = {
 
 // SMS patterns for Indian banks
 export const SMS_BANK_PATTERNS = [
-    // Debit patterns
-    /(?:debited|spent|paid|withdrawn|txn|purchase)\s*(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)/i,
-    /(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)\s*(?:debited|spent|deducted|withdrawn)/i,
-    // Credit patterns
-    /(?:credited|received|refund|cashback)\s*(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)/i,
-    /(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)\s*(?:credited|received|deposited)/i,
-    // UPI patterns
-    /(?:upi|imps|neft|rtgs).*?(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)/i,
+    // Amount followed by action words (e.g. Rs 500 debited)
+    /(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*).*(?:debited|spent|deducted|withdrawn|declined|sent|paid|credited|received|deposited|refunded|added)/i,
+    
+    // Action words followed by amount (e.g. Debited Rs 500)
+    /(?:debited|spent|paid|withdrawn|txn|purchase|declined|sent|credited|received|refund|cashback|deposited|added|transfer|transaction)\s*(?:of\s*)?(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)/i,
+    
+    // Amount followed by transfer mode (e.g. Rs 500 via UPI)
+    /(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*).*(?:upi|imps|neft|rtgs|vpa|txn)/i,
+    
+    // Transfer mode followed by amount (e.g. UPI txn of Rs 500)
+    /(?:upi|imps|neft|rtgs|vpa|txn).*(?:rs\.?|inr|₹)\s*([\d,]+\.?\d*)/i,
+    
+    // Fallback without currency (only if specific verbs directly precede a number with strict decimal)
+    /(?:debited|spent|credited|received|paid|sent)\s*(?:by|of|for)?\s*([\d,]+\.\d{2})/i,
 ];
 
-// SMS sender patterns (Indian banks)
-export const SMS_BANK_SENDERS = [
-    /^[A-Z]{2}-[A-Z]+BANK$/i,  // XX-HDFCBANK, XX-ICICIB etc.
-    /^[A-Z]{2}-[A-Z]+BK$/i,    // XX-SBIOBK etc.
-    /^[A-Z]{2}-PAYTM$/i,
-    /^[A-Z]{2}-GPAY$/i,
-    /^[A-Z]{2}-PHONPE$/i,
-    /^[A-Z]{2}-UPIBLK$/i,
-];
+// No longer strictly validating sender names, we will instead exclude regular phone numbers in smsAgent.js
+export const SMS_BANK_SENDERS = [/.*/];
 
 // OTP / promo filter patterns
 export const SMS_IGNORE_PATTERNS = [

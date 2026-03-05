@@ -97,7 +97,8 @@ export default function DashboardScreen({ navigation }) {
             }
         } catch (error) {
             console.warn('[Dashboard] Sync error:', error);
-            Alert.alert('Sync Failed', 'Could not read SMS. Please ensure permissions are granted.');
+            const msg = error.message || 'Unknown error';
+            Alert.alert('Sync Failed', `Error: ${msg}\n\nPlease ensure SMS permissions are fully granted in System Settings.`);
         } finally {
             setSyncing(false);
         }

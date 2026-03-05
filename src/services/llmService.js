@@ -63,8 +63,11 @@ class LLMService {
         const msg = userMessage.toLowerCase();
         const data = context.parsed || {};
 
-        // 1. Merchant Analysis
-        if (msg.includes('merchant') || msg.includes('who') || msg.includes('pay') || msg.includes('shop')) {
+        // 1. Merchant & Top Spending Analysis
+        if (msg.includes('merchant') || msg.includes('who') || msg.includes('pay') ||
+            msg.includes('shop') || msg.includes('most') || msg.includes('highest') ||
+            msg.includes('where')) {
+
             if (data.topMerchants?.length) {
                 let response = `**Top Merchants (Highest Spending)**\n\nYou've spent the most with these merchants:`;
                 data.topMerchants.slice(0, 5).forEach((m, i) => {
@@ -72,7 +75,14 @@ class LLMService {
                 });
                 return response;
             }
-            return "I don't have enough data on your merchants yet. Try uploading more statements!";
+            if (data.topCategories?.length) {
+                let response = `**Highest Spending Categories**\n\nYour top categories are:`;
+                data.topCategories.slice(0, 3).forEach((c, i) => {
+                    response += `\n${i + 1}. **${c.category}**: ${formatCurrency(c.total)}`;
+                });
+                return response;
+            }
+            return "I don't have enough data on your merchants yet. Try syncing more SMS or uploading statements!";
         }
 
         // 2. Forecasting
@@ -98,11 +108,21 @@ class LLMService {
         }
 
         // Spending summary (Original logic)
-        if (msg.includes('spend') || msg.includes('expense') || msg.includes('how much')) {
+        if (msg.includes('spend') || msg.includes('spent') || msg.includes('expense') || msg.includes('how much')) {
             const total = data.totalExpense || 0;
             const avg = data.avgExpense || 0;
             const count = data.transactionCount || 0;
+
             let response = `**Spending Summary**\n\nTotal Spending: ${formatCurrency(total)}\nTransactions: ${count}\nAverage per Transaction: ${formatCurrency(avg)}`;
+
+            if (msg.includes('last month') || msg.includes('previous month')) {
+                const monthly = data.monthlyTotals || [];
+                if (monthly.length >= 2) {
+                    const last = monthly[1];
+                    return `**Last Month's Spending**\n\nIn your previous month, you spent **${formatCurrency(last.expense || 0)}** across ${last.count || 0} transactions.`;
+                }
+            }
+
             if (data.topCategories?.length) {
                 response += '\n\n**Top Categories:**';
                 data.topCategories.slice(0, 5).forEach((c, i) => {
